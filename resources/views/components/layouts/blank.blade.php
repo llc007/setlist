@@ -5,7 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
-    <title>{{ $title ?? 'quecantamos.cl' }}</title>
+    <title>{{ isset($title) && filled($title) ? (str_contains(strtolower($title), 'que cantamos') || str_contains(strtolower($title), 'quecantamos') ? $title : $title . ' · ' . config('app.name', 'Que Cantamos')) : config('app.name', 'Que Cantamos') }}</title>
+
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">

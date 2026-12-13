@@ -50,6 +50,23 @@ it('displays song title and Que Cantamos in song view page title', function () {
         ->assertSee('<title>Sé que mi Redentor vive · Que Cantamos</title>', false);
 });
 
+it('displays song title first in fullscreen print view page title', function () {
+    $user = User::factory()->create();
+    $categoria = Categoria::factory()->create();
+    $cancion = Cancion::factory()->create([
+        'categoria_id' => $categoria->id,
+        'titulo' => 'Conmigo Va',
+        'letra' => 'Letra de prueba',
+        'pdf_path' => null,
+    ]);
+
+    actingAs($user)
+        ->get(route('canciones.imprimir', $cancion))
+        ->assertOk()
+        ->assertSee('<title>Conmigo Va - Pantalla Completa · Que Cantamos</title>', false)
+        ->assertSee('<link rel="icon" href="/favicon.svg" type="image/svg+xml">', false);
+});
+
 it('displays setlist title and Que Cantamos in banda setlist show page title', function () {
     $banda = Banda::create(['nombre' => 'Banda de Prueba', 'slug' => 'banda-de-prueba']);
     $user = User::factory()->create();

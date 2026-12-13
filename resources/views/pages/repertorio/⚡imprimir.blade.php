@@ -10,6 +10,13 @@ use Livewire\Component;
 new #[Layout('components.layouts.blank')] #[Title('Vista de Impresión y Pantalla Completa')] class extends Component {
     public Cancion $cancion;
 
+    public function rendering($view): void
+    {
+        if (! empty($this->cancion?->titulo)) {
+            $view->title($this->cancion->titulo . ' - Pantalla Completa');
+        }
+    }
+
     #[Url]
     public int $semitonos = 0;
 
