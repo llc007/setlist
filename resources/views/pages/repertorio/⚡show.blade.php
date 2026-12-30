@@ -907,20 +907,37 @@ new #[Title('Canción')] class extends Component {
                             }
                         },
 
+                        isAcordeSimple(token) {
+                            return /^[A-G][b#]?(m|maj|min|dim|aug|sus[24]?|add[0-9]+|[0-9]+|b[0-9]+|#[0-9]+|\+|\*|°|ø|-)*(\/[A-G][b#]?)?$/i.test(token);
+                        },
+
                         isAcordeToken(token) {
                             token = (token || '').trim();
-                            if (!token || token === '//' || token === '/' || token === '||' || token === '|') return true;
-                            return /^[A-G][b#]?(m|maj|min|dim|aug|sus[24]?|add[0-9]+|[0-9]+|b[0-9]+|#[0-9]+|\+|\*|°|ø|-)*(\/[A-G][b#]?)?$/i.test(token);
+                            if (!token || ['//', '/', '||', '|', '%', '-', '–'].includes(token)) return true;
+                            if (this.isAcordeSimple(token)) return true;
+                            if (token.includes('-')) {
+                                const partes = token.split('-');
+                                return partes.length >= 2 && partes.every(p => p && this.isAcordeSimple(p));
+                            }
+                            return false;
                         },
 
                         isLineaDeAcordes(linea) {
                             const palabras = linea.trim().split(/\s+/).filter(Boolean);
                             if (!palabras.length) return false;
                             let count = 0;
+                            let acordesReales = 0;
                             for (const p of palabras) {
-                                if (this.isAcordeToken(p)) count++;
+                                if (['//', '/', '||', '|', '%', '-', '–'].includes(p)) {
+                                    count++;
+                                    continue;
+                                }
+                                if (this.isAcordeToken(p)) {
+                                    count++;
+                                    acordesReales++;
+                                }
                             }
-                            return (count / palabras.length) >= 0.7;
+                            return acordesReales > 0 && (count / palabras.length) >= 0.7;
                         },
 
                         parseText(text) {

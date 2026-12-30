@@ -15,6 +15,24 @@ class ChordTransposer
     private const array ESCALAS_BEMOLES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 
     /**
+     * @var string[]
+     */
+    private const array SEPARADORES_ACORDES = ['//', '/', '||', '|', '%', '-', '–'];
+
+    /**
+     * @var array<string, string>
+     */
+    private const array NOTAS_LATINAS = [
+        'sol' => 'G',
+        'do' => 'C',
+        're' => 'D',
+        'mi' => 'E',
+        'fa' => 'F',
+        'la' => 'A',
+        'si' => 'B',
+    ];
+
+    /**
      * Calcula la diferencia de semitonos entre dos tonalidades (-6 a +6).
      */
     public static function semitonosEntre(string $desde, string $hasta): int
@@ -97,12 +115,32 @@ class ChordTransposer
     }
 
     /**
-     * Transpone un acorde completo incluyendo sufijos y bajos compuestos (ej: G/B -> F/A).
+     * Transpone un acorde completo incluyendo sufijos, bajos compuestos y acordes unidos por guion (ej: G/B -> F/A, C-Cm -> D-Dm).
      */
     public static function transponerAcorde(string $acorde, int $semitonos, bool $preferirBemoles = false): string
     {
         if ($semitonos === 0 || empty($acorde)) {
             return $acorde;
+        }
+
+        if (str_contains($acorde, '-')) {
+            $partes = explode('-', $acorde);
+            if (count($partes) >= 2 && ! in_array('', $partes, true)) {
+                $todasSonAcordes = true;
+                foreach ($partes as $parte) {
+                    if (! self::isAcordeSimple($parte)) {
+                        $todasSonAcordes = false;
+                        break;
+                    }
+                }
+
+                if ($todasSonAcordes) {
+                    return implode('-', array_map(
+                        fn (string $parte): string => self::transponerAcorde($parte, $semitonos, $preferirBemoles),
+                        $partes
+                    ));
+                }
+            }
         }
 
         return (string) preg_replace_callback('/([A-G][b#]?)(.*)/', function ($match) use ($semitonos, $preferirBemoles) {
@@ -122,16 +160,41 @@ class ChordTransposer
     }
 
     /**
+     * Determina si un token simple (sin guiones separadores) corresponde a un acorde en cifrado americano.
+     */
+    private static function isAcordeSimple(string $token): bool
+    {
+        return (bool) preg_match('/^[A-G][b#]?(m|maj|min|dim|aug|sus[24]?|add[0-9]+|[0-9]+|b[0-9]+|#[0-9]+|\+|\*|°|ø|-)*(\/[A-G][b#]?)?$/i', $token);
+    }
+
+    /**
      * Determina si un token de texto corresponde a un acorde musical.
      */
     public static function isAcordeToken(string $token): bool
     {
         $token = trim($token);
-        if (empty($token) || in_array($token, ['//', '/', '||', '|', '%'], true)) {
+        if ($token === '' || in_array($token, self::SEPARADORES_ACORDES, true)) {
             return true;
         }
 
-        return (bool) preg_match('/^[A-G][b#]?(m|maj|min|dim|aug|sus[24]?|add[0-9]+|[0-9]+|b[0-9]+|#[0-9]+|\+|\*|°|ø|-)*(\/[A-G][b#]?)?$/i', $token);
+        if (self::isAcordeSimple($token)) {
+            return true;
+        }
+
+        if (str_contains($token, '-')) {
+            $partes = explode('-', $token);
+            if (count($partes) >= 2 && ! in_array('', $partes, true)) {
+                foreach ($partes as $parte) {
+                    if (! self::isAcordeSimple($parte)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -139,19 +202,227 @@ class ChordTransposer
      */
     public static function isLineaDeAcordes(string $linea): bool
     {
-        $palabras = array_values(array_filter(explode(' ', trim($linea))));
+        $palabras = array_values(array_filter(explode(' ', trim($linea)), fn (string $p): bool => $p !== ''));
         if (empty($palabras)) {
             return false;
         }
 
         $coincidencias = 0;
+        $acordesReales = 0;
+
         foreach ($palabras as $p) {
+            if (in_array($p, self::SEPARADORES_ACORDES, true)) {
+                $coincidencias++;
+
+                continue;
+            }
+
             if (self::isAcordeToken($p)) {
                 $coincidencias++;
+                $acordesReales++;
             }
         }
 
-        return ($coincidencias / count($palabras)) >= 0.7;
+        return $acordesReales > 0 && ($coincidencias / count($palabras)) >= 0.7;
+    }
+
+    /**
+     * Convierte un acorde individual en cifrado latino (ej: SOL, REm7, FA#m, SOL/SI, DO-DOm) a cifrado americano.
+     * Devuelve null si el token no es un acorde latino válido.
+     */
+    public static function convertirAcordeLatino(string $token): ?string
+    {
+        $token = trim($token);
+        if ($token === '') {
+            return null;
+        }
+
+        if (str_contains($token, '-')) {
+            $partes = explode('-', $token);
+            if (count($partes) >= 2 && ! in_array('', $partes, true)) {
+                $convertidas = [];
+                $huboConversion = false;
+
+                foreach ($partes as $parte) {
+                    $latino = self::convertirAcordeLatinoSimple($parte);
+                    if ($latino !== null) {
+                        $convertidas[] = $latino;
+                        $huboConversion = true;
+                    } elseif (self::isAcordeSimple($parte)) {
+                        $convertidas[] = $parte;
+                    } else {
+                        return null;
+                    }
+                }
+
+                return $huboConversion ? implode('-', $convertidas) : null;
+            }
+        }
+
+        return self::convertirAcordeLatinoSimple($token);
+    }
+
+    private static function convertirAcordeLatinoSimple(string $token): ?string
+    {
+        if (! preg_match(
+            '/^(sol|do|re|mi|fa|la|si)([#b])?((?:maj|min|dim|aug|sus[24]?|add[0-9]+|m|[0-9]+|b[0-9]+|#[0-9]+|\+|\*|°|ø)*)(?:\/((?:sol|do|re|mi|fa|la|si|[A-G])[#b]?))?$/i',
+            $token,
+            $match
+        )) {
+            return null;
+        }
+
+        $raizRaw = $match[1];
+        $alteracion = $match[2] ?? '';
+        $sufijo = $match[3] ?? '';
+        $bajoRaw = $match[4] ?? '';
+
+        // Evitar falsos positivos con palabras comunes en español en minúsculas sin sufijo musical (ej: "mi", "la", "si", "sol")
+        if ($raizRaw === strtolower($raizRaw) && $alteracion === '' && $sufijo === '' && $bajoRaw === '') {
+            return null;
+        }
+
+        $notaAmericana = self::NOTAS_LATINAS[strtolower($raizRaw)] ?? null;
+        if ($notaAmericana === null) {
+            return null;
+        }
+
+        $resultado = $notaAmericana.$alteracion.$sufijo;
+
+        if ($bajoRaw !== '') {
+            if (preg_match('/^(sol|do|re|mi|fa|la|si)([#b])?$/i', $bajoRaw, $bajoMatch)) {
+                $notaBajo = self::NOTAS_LATINAS[strtolower($bajoMatch[1])] ?? $bajoMatch[1];
+                $resultado .= '/'.$notaBajo.($bajoMatch[2] ?? '');
+            } else {
+                $resultado .= '/'.strtoupper(substr($bajoRaw, 0, 1)).substr($bajoRaw, 1);
+            }
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Normaliza una tonalidad individual convirtiéndola de cifrado latino a americano si corresponde.
+     */
+    public static function normalizarTono(string $tono): string
+    {
+        $tono = trim($tono);
+        if ($tono === '') {
+            return '';
+        }
+
+        return self::convertirAcordeLatino($tono) ?? $tono;
+    }
+
+    /**
+     * Convierte líneas y corchetes con acordes en cifrado latino (DO, RE, MI, FA, SOL, LA, SI)
+     * a cifrado americano preservando la alineación sobre la letra.
+     */
+    public static function normalizarAcordesLatinos(string $texto): string
+    {
+        if (trim($texto) === '') {
+            return $texto;
+        }
+
+        $lineas = explode("\n", str_replace(["\r\n", "\r"], "\n", $texto));
+        $resultado = [];
+
+        foreach ($lineas as $linea) {
+            if (trim($linea) === '') {
+                $resultado[] = $linea;
+
+                continue;
+            }
+
+            if (preg_match('/^(\s*\[[^\]]+\])(\s+)(.+)$/', $linea, $m) && self::isSectionHeader($m[1])) {
+                $resto = $m[3];
+                if (self::isLineaDeAcordesIncluyendoLatinos($resto)) {
+                    $resultado[] = $m[1].$m[2].self::convertirLineaDeAcordesLatinos($resto);
+
+                    continue;
+                }
+            }
+
+            if (self::isLineaDeAcordesIncluyendoLatinos($linea)) {
+                $resultado[] = self::convertirLineaDeAcordesLatinos($linea);
+
+                continue;
+            }
+
+            if (str_contains($linea, '[')) {
+                $resultado[] = (string) preg_replace_callback('/\[([^\]]+)\]/', function (array $match): string {
+                    $convertido = self::convertirAcordeLatino($match[1]);
+
+                    return $convertido !== null ? '['.$convertido.']' : $match[0];
+                }, $linea);
+
+                continue;
+            }
+
+            $resultado[] = $linea;
+        }
+
+        return implode("\n", $resultado);
+    }
+
+    private static function isLineaDeAcordesIncluyendoLatinos(string $linea): bool
+    {
+        $palabras = array_values(array_filter(explode(' ', trim($linea)), fn (string $p): bool => $p !== ''));
+        if (empty($palabras)) {
+            return false;
+        }
+
+        $coincidencias = 0;
+        $acordesReales = 0;
+
+        foreach ($palabras as $p) {
+            if (in_array($p, self::SEPARADORES_ACORDES, true)) {
+                $coincidencias++;
+
+                continue;
+            }
+
+            if (self::isAcordeToken($p) || self::convertirAcordeLatino($p) !== null) {
+                $coincidencias++;
+                $acordesReales++;
+            }
+        }
+
+        return $acordesReales > 0 && ($coincidencias / count($palabras)) >= 0.7;
+    }
+
+    private static function convertirLineaDeAcordesLatinos(string $linea): string
+    {
+        $tokens = preg_split('/(\s+)/', $linea, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($tokens === false) {
+            return $linea;
+        }
+
+        $total = count($tokens);
+
+        for ($i = 0; $i < $total; $i++) {
+            $token = $tokens[$i];
+            if (trim($token) === '') {
+                continue;
+            }
+
+            $convertido = self::convertirAcordeLatino($token);
+            if ($convertido === null) {
+                continue;
+            }
+
+            $diff = strlen($token) - strlen($convertido);
+            $tokens[$i] = $convertido;
+
+            if ($diff > 0 && isset($tokens[$i + 1]) && trim($tokens[$i + 1]) === '' && isset($tokens[$i + 2])) {
+                $tokens[$i + 1] .= str_repeat(' ', $diff);
+            } elseif ($diff < 0 && isset($tokens[$i + 1]) && trim($tokens[$i + 1]) === '') {
+                $nuevoLargo = max(1, strlen($tokens[$i + 1]) + $diff);
+                $tokens[$i + 1] = str_repeat(' ', $nuevoLargo);
+            }
+        }
+
+        return implode('', $tokens);
     }
 
     /**

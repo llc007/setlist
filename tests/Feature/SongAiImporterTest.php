@@ -4,6 +4,7 @@ use App\Models\Banda;
 use App\Models\Cancion;
 use App\Models\Categoria;
 use App\Models\User;
+use App\Services\ChordTransposer;
 use App\Services\SongAiParserService;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -14,7 +15,8 @@ use function Pest\Laravel\actingAs;
 
 beforeEach(function () {
     config()->set('services.gemini.api_key', 'test-gemini-key');
-    config()->set('services.gemini.model', 'gemini-2.5-flash');
+    config()->set('services.gemini.model', 'gemini-3.5-flash-lite');
+    config()->set('services.gemini.fallback_models', ['gemini-3.8-flash']);
     config()->set('services.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
 });
 
@@ -94,7 +96,7 @@ it('parses text with Gemini and saves the formatted song into the band repertoir
     $letraFormateada = "[Intro] G  D  Em  C\n\n[Estrofa 1]\nG              D\nCuán grande es Él\nEm            C\nCántalo hoy";
 
     Http::fake([
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent' => Http::response(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent' => Http::response(
             fakeGeminiSuccessResponse([
                 'titulo' => 'Cuán Grande es Él',
                 'artista' => 'En Espíritu y En Verdad',
@@ -126,7 +128,7 @@ it('parses text with Gemini and saves the formatted song into the band repertoir
 
     Http::assertSent(function (Request $request): bool {
         return $request->hasHeader('x-goog-api-key', 'test-gemini-key')
-            && str_contains($request->url(), 'gemini-2.5-flash:generateContent')
+            && str_contains($request->url(), 'gemini-3.5-flash-lite:generateContent')
             && data_get($request->data(), 'generationConfig.responseMimeType') === 'application/json';
     });
 
@@ -292,4 +294,70 @@ it('throws clear exception in SongAiParserService when response JSON is invalid'
 
     expect(fn () => $service->parseFromText("G D\nAlabaré a mi Señor"))
         ->toThrow(RuntimeException::class, 'formato JSON válido');
+});
+
+it('falls back to secondary Gemini model when primary model returns 503 high demand', function () {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent' => Http::response([
+            'error' => ['message' => 'This model is currently experiencing high demand.'],
+        ], 503),
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent' => Http::response(
+            fakeGeminiSuccessResponse([
+                'titulo' => 'Conmigo Va',
+                'artista' => 'Generación 12',
+                'tono_original' => 'G',
+                'ambito' => 'cristiano',
+                'categoria_sugerida' => '',
+                'letra' => "[Coro]\nG        D\nConmigo va",
+            ]),
+            200,
+        ),
+    ]);
+
+    $service = new SongAiParserService;
+    $result = $service->parseFromText("G D\nConmigo va");
+
+    expect($result['titulo'])->toBe('Conmigo Va')
+        ->and($result['tono_original'])->toBe('G');
+});
+
+it('shows a clear Spanish message when all Gemini models are overloaded with 503', function () {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'error' => ['message' => 'This model is currently experiencing high demand.'],
+        ], 503),
+    ]);
+
+    $service = new SongAiParserService;
+
+    expect(fn () => $service->parseFromText("G D\nConmigo va"))
+        ->toThrow(RuntimeException::class, 'alta demanda');
+});
+
+it('normalizes Latin chords returned by Gemini to American notation automatically', function () {
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response(
+            fakeGeminiSuccessResponse([
+                'titulo' => 'Mora en mi vida',
+                'artista' => 'CORO iump Olivar',
+                'tono_original' => 'SOL',
+                'ambito' => 'cristiano',
+                'categoria_sugerida' => '',
+                'letra' => "[Estrofa 1]\nG              RE      DO             SOL\nHoy te siento señor Muy dentro de mi vida\n              SOL     FA - SOL\nTu me cuidas señor\n\n[Coro]\n          DO-DOm SOL\nmora en mi vida",
+            ]),
+            200,
+        ),
+    ]);
+
+    $service = new SongAiParserService;
+    $result = $service->parseFromText("SOL RE DO\nHoy te siento señor");
+
+    expect($result['tono_original'])->toBe('G')
+        ->and($result['letra'])->toContain('G              D       C              G')
+        ->and($result['letra'])->toContain('              G       F  - G')
+        ->and($result['letra'])->toContain('          C-Cm   G')
+        ->and($result['letra'])->toContain('mora en mi vida');
+
+    $html = ChordTransposer::renderHtml($result['letra']);
+    expect($html)->toContain('text-[#1ed760]');
 });

@@ -109,3 +109,55 @@ EOD;
     expect($col1)->toBe(['Línea 1', 'Línea 2']);
     expect($col2)->toBe(['Línea 3', 'Línea 4']);
 });
+
+test('reconoce y transpone acordes separados o unidos por guion', function () {
+    expect(ChordTransposer::isAcordeToken('-'))->toBeTrue();
+    expect(ChordTransposer::isAcordeToken('C-G'))->toBeTrue();
+    expect(ChordTransposer::isAcordeToken('C-Cm'))->toBeTrue();
+    expect(ChordTransposer::isLineaDeAcordes('              G       F - G'))->toBeTrue();
+    expect(ChordTransposer::isLineaDeAcordes('          C-Cm   G'))->toBeTrue();
+    expect(ChordTransposer::isLineaDeAcordes('---'))->toBeFalse();
+    expect(ChordTransposer::isLineaDeAcordes('-'))->toBeFalse();
+
+    expect(ChordTransposer::transponerAcorde('C-Cm', 2))->toBe('D-Dm');
+    expect(ChordTransposer::transponerAcorde('F-G', 2))->toBe('G-A');
+});
+
+test('normaliza acordes en cifrado latino a americano preservando alineacion y sin tocar letras', function () {
+    $entrada = <<<'EOD'
+[Estrofa 1]
+G              RE      DO             SOL
+Hoy te siento señor Muy dentro de mi vida
+              SOL     FA - SOL
+Tu me cuidas señor
+
+[Coro]
+               DO            RE            DO-SOL
+Grande precio pagaste en esa cruz por mi un día
+          DO-DOm SOL
+mora en mi vida la sangre si tu me guías
+EOD;
+
+    $normalizado = ChordTransposer::normalizarAcordesLatinos($entrada);
+
+    expect($normalizado)->toBe(<<<'EOD'
+[Estrofa 1]
+G              D       C              G
+Hoy te siento señor Muy dentro de mi vida
+              G       F  - G
+Tu me cuidas señor
+
+[Coro]
+               C             D             C-G
+Grande precio pagaste en esa cruz por mi un día
+          C-Cm   G
+mora en mi vida la sangre si tu me guías
+EOD);
+
+    expect(ChordTransposer::normalizarTono('SOL'))->toBe('G');
+    expect(ChordTransposer::normalizarTono('FA#m'))->toBe('F#m');
+    expect(ChordTransposer::convertirAcordeLatino('SOL/SI'))->toBe('G/B');
+    expect(ChordTransposer::convertirAcordeLatino('mi'))->toBeNull();
+    expect(ChordTransposer::convertirAcordeLatino('la'))->toBeNull();
+    expect(ChordTransposer::convertirAcordeLatino('si'))->toBeNull();
+});

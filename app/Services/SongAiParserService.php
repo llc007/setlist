@@ -95,76 +95,62 @@ class SongAiParserService
             throw new RuntimeException('La API Key de Google Gemini no está configurada. Agrega GEMINI_API_KEY en tu archivo .env.');
         }
 
-        $model = (string) config('services.gemini.model', 'gemini-2.5-flash');
+        $primaryModel = trim((string) config('services.gemini.model', 'gemini-3.5-flash-lite'));
+        $fallbackModels = config('services.gemini.fallback_models', ['gemini-3.8-flash']);
+
+        if (is_string($fallbackModels)) {
+            $fallbackModels = array_filter(array_map('trim', explode(',', $fallbackModels)));
+        }
+
+        $modelsToTry = array_values(array_unique(array_filter([
+            $primaryModel !== '' ? $primaryModel : 'gemini-3.5-flash-lite',
+            ...(is_array($fallbackModels) ? $fallbackModels : []),
+        ])));
+
         $baseUrl = rtrim((string) config('services.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
-        $endpoint = "{$baseUrl}/models/{$model}:generateContent";
+        $payload = $this->buildPayload($parts);
 
-        $response = Http::timeout(60)
-            ->withHeaders([
-                'x-goog-api-key' => $apiKey,
-                'Content-Type' => 'application/json',
-            ])
-            ->post($endpoint, [
-                'system_instruction' => [
-                    'parts' => [
-                        ['text' => $this->systemPrompt()],
-                    ],
-                ],
-                'contents' => [
-                    [
-                        'role' => 'user',
-                        'parts' => $parts,
-                    ],
-                ],
-                'generationConfig' => [
-                    'temperature' => 0.1,
-                    'responseMimeType' => 'application/json',
-                    'responseSchema' => [
-                        'type' => 'OBJECT',
-                        'properties' => [
-                            'titulo' => [
-                                'type' => 'STRING',
-                                'description' => 'Título de la canción sin adornos ni prefijos',
-                            ],
-                            'artista' => [
-                                'type' => 'STRING',
-                                'description' => 'Nombre del artista o autor si aparece, o cadena vacía',
-                            ],
-                            'tono_original' => [
-                                'type' => 'STRING',
-                                'description' => 'Tonalidad principal en cifrado americano (ej: G, C, Am, F#m, Bb)',
-                            ],
-                            'ambito' => [
-                                'type' => 'STRING',
-                                'enum' => ['cristiano', 'secular'],
-                                'description' => 'Ámbito musical detectado según la letra',
-                            ],
-                            'categoria_sugerida' => [
-                                'type' => 'STRING',
-                                'description' => 'Nombre exacto de la categoría sugerida de la lista provista, o cadena vacía',
-                            ],
-                            'letra' => [
-                                'type' => 'STRING',
-                                'description' => 'Letra completa con acordes arriba de cada línea estilo Cifra Club y encabezados de sección entre corchetes',
-                            ],
-                        ],
-                        'required' => ['titulo', 'artista', 'tono_original', 'ambito', 'categoria_sugerida', 'letra'],
-                    ],
-                ],
-            ]);
+        $response = null;
 
-        if ($response->failed()) {
-            $apiMessage = (string) data_get($response->json(), 'error.message', '');
+        foreach ($modelsToTry as $index => $model) {
+            $endpoint = "{$baseUrl}/models/{$model}:generateContent";
 
-            if ($response->status() === 401 || $response->status() === 403) {
+            $response = Http::timeout(60)
+                ->withHeaders([
+                    'x-goog-api-key' => $apiKey,
+                    'Content-Type' => 'application/json',
+                ])
+                ->post($endpoint, $payload);
+
+            if ($response->successful()) {
+                break;
+            }
+
+            $isRetryableOnFallback = in_array($response->status(), [404, 500, 502, 503, 504], true);
+            $hasMoreModels = $index < count($modelsToTry) - 1;
+
+            if (! $isRetryableOnFallback || ! $hasMoreModels) {
+                break;
+            }
+        }
+
+        if ($response === null || $response->failed()) {
+            $status = $response?->status() ?? 0;
+            $apiMessage = (string) data_get($response?->json(), 'error.message', '');
+
+            if ($status === 401 || $status === 403) {
                 throw new RuntimeException('La API Key de Gemini es inválida o no tiene permisos. Verifica GEMINI_API_KEY en tu archivo .env.');
             }
 
-            if ($response->status() === 429) {
+            if ($status === 429) {
                 throw new RuntimeException('Se alcanzó el límite temporal de solicitudes de Gemini. Intenta nuevamente en unos segundos.');
             }
 
-            $detail = $apiMessage !== '' ? " ({$apiMessage})" : " (HTTP {$response->status()})";
+            if ($status === 503) {
+                throw new RuntimeException('El servicio de Gemini está con alta demanda en este momento. Intenta nuevamente en unos segundos.');
+            }
+
+            $detail = $apiMessage !== '' ? " ({$apiMessage})" : " (HTTP {$status})";
             throw new RuntimeException('No se pudo procesar la canción con Gemini'.$detail);
         }
 
@@ -184,6 +170,61 @@ class SongAiParserService
         return $this->normalizeResult($decoded);
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $parts
+     * @return array<string, mixed>
+     */
+    private function buildPayload(array $parts): array
+    {
+        return [
+            'system_instruction' => [
+                'parts' => [
+                    ['text' => $this->systemPrompt()],
+                ],
+            ],
+            'contents' => [
+                [
+                    'role' => 'user',
+                    'parts' => $parts,
+                ],
+            ],
+            'generationConfig' => [
+                'responseMimeType' => 'application/json',
+                'responseSchema' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'titulo' => [
+                            'type' => 'STRING',
+                            'description' => 'Título de la canción sin adornos ni prefijos',
+                        ],
+                        'artista' => [
+                            'type' => 'STRING',
+                            'description' => 'Nombre del artista o autor si aparece, o cadena vacía',
+                        ],
+                        'tono_original' => [
+                            'type' => 'STRING',
+                            'description' => 'Tonalidad principal en cifrado americano (ej: G, C, Am, F#m, Bb)',
+                        ],
+                        'ambito' => [
+                            'type' => 'STRING',
+                            'enum' => ['cristiano', 'secular'],
+                            'description' => 'Ámbito musical detectado según la letra',
+                        ],
+                        'categoria_sugerida' => [
+                            'type' => 'STRING',
+                            'description' => 'Nombre exacto de la categoría sugerida de la lista provista, o cadena vacía',
+                        ],
+                        'letra' => [
+                            'type' => 'STRING',
+                            'description' => 'Letra completa con acordes arriba de cada línea estilo Cifra Club y encabezados de sección entre corchetes',
+                        ],
+                    ],
+                    'required' => ['titulo', 'artista', 'tono_original', 'ambito', 'categoria_sugerida', 'letra'],
+                ],
+            ],
+        ];
+    }
+
     private function systemPrompt(): string
     {
         return <<<'PROMPT'
@@ -191,7 +232,7 @@ Eres un transcriptor musical experto especializado en cifrado americano y format
 Tu tarea es extraer y normalizar una canción desde una imagen o texto sin formato para guardarla en una app de repertorio musical.
 
 REGLAS OBLIGATORIAS PARA EL CAMPO "letra":
-1. Cifrado americano siempre: usa C, D, E, F, G, A, B con alteraciones (# o b), calidades (m, 7, maj7, sus4, add9, dim, aug) y bajos compuestos (G/B, D/F#). Si el original usa cifrado latino (Do, Re, Mi, Fa, Sol, La, Si, Do#, Solm, etc.), conviértelo siempre a cifrado americano.
+1. Cifrado americano siempre (OBLIGATORIO, SIN EXCEPCIONES): convierte TODOS los acordes en cifrado latino a cifrado americano: DO -> C, RE -> D, MI -> E, FA -> F, SOL -> G, LA -> A, SI -> B (incluyendo alteraciones y sufijos: DOm -> Cm, MIm -> Em, LAm -> Am, FA#m -> F#m, SIb -> Bb, SOL/SI -> G/B, DO-SOL -> C - G, FA - SOL -> F - G, DO-DOm -> C - Cm). NUNCA dejes ningún acorde escrito como DO, RE, MI, FA, SOL, LA o SI en el resultado.
 2. Formato de acordes sobre la letra (estilo Cifra Club):
    - Coloca los acordes en la línea inmediatamente superior a la línea de letra correspondiente.
    - Usa espacios en blanco precisos para alinear cada acorde exactamente encima de la sílaba o palabra donde cambia.
@@ -220,14 +261,14 @@ PROMPT;
     private function normalizeResult(array $data): array
     {
         $letra = str_replace(["\r\n", "\r"], "\n", (string) ($data['letra'] ?? ''));
-        $letra = rtrim($letra, "\n");
+        $letra = ChordTransposer::normalizarAcordesLatinos(rtrim($letra, "\n"));
 
         $ambito = strtolower(trim((string) ($data['ambito'] ?? 'cristiano')));
         if (! in_array($ambito, ['cristiano', 'secular'], true)) {
             $ambito = 'cristiano';
         }
 
-        $tonoOriginal = trim((string) ($data['tono_original'] ?? ''));
+        $tonoOriginal = ChordTransposer::normalizarTono((string) ($data['tono_original'] ?? ''));
         if (strlen($tonoOriginal) > 10) {
             $tonoOriginal = substr($tonoOriginal, 0, 10);
         }
