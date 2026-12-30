@@ -39,6 +39,10 @@
             <flux:sidebar.item icon="musical-note" :href="route('repertorio')"
                 :current="request()->routeIs('repertorio')" wire:navigate>{{ __('Repertorio Público') }}</flux:sidebar.item>
 
+            <!-- Importar con IA -->
+            <flux:sidebar.item icon="sparkles" :href="route('repertorio.importar-ia')"
+                :current="request()->routeIs('repertorio.importar-ia')" wire:navigate>{{ __('Importar con IA') }}</flux:sidebar.item>
+
             <!-- Bandas y Setlists -->
             @php
                 $userBandas = auth()->user()->hasRole('SuperAdministrador')

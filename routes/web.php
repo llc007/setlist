@@ -51,8 +51,9 @@ Route::middleware(['auth'])->group(function () {
     Route::livewire('settings/profile', 'pages::settings.profile')->name('profile.edit');
     Route::livewire('settings/password', 'pages::settings.password')->name('user-password.edit');
     Route::livewire('settings/appearance', 'pages::settings.appearance')->name('appearance.edit');
-    Route::livewire('/repertorio/{cancion}', 'pages::repertorio.show')->name('ver-cancion');
-    Route::livewire('/repertorio/{cancion}/imprimir', 'pages::repertorio.imprimir')->name('canciones.imprimir');
+    Route::livewire('/repertorio/importar-ia', 'pages::repertorio.importar-ia')->name('repertorio.importar-ia');
+    Route::livewire('/repertorio/{cancion}', 'pages::repertorio.show')->whereNumber('cancion')->name('ver-cancion');
+    Route::livewire('/repertorio/{cancion}/imprimir', 'pages::repertorio.imprimir')->whereNumber('cancion')->name('canciones.imprimir');
 
     // Ruta para revisar el repertorio publico
     Route::livewire('/repertorio', 'pages::repertorio.index')->name('repertorio');
