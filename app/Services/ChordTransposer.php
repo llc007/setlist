@@ -453,4 +453,136 @@ class ChordTransposer
 
         return [implode("\n", $col1), implode("\n", $col2)];
     }
+
+    /**
+     * Renderiza la letra y acordes en formato HTML seguro con resaltado de acordes y secciones.
+     */
+    public static function renderHtml(string $texto, int $semitonos = 0, int $tamanio = 13, int $columnas = 1): string
+    {
+        if (trim($texto) === '') {
+            return '';
+        }
+
+        $lineas = explode("\n", str_replace(["\r\n", "\r"], "\n", $texto));
+        $style = 'font-size: '.$tamanio.'px;';
+
+        if ($columnas === 2) {
+            [$col1Lineas, $col2Lineas] = self::dividirLineasEnDosColumnas($lineas);
+
+            if (! empty($col2Lineas)) {
+                $htmlCol1 = self::renderBloqueLineas($col1Lineas, $semitonos);
+                $htmlCol2 = self::renderBloqueLineas($col2Lineas, $semitonos);
+
+                return '<div style="'.$style.'" class="font-mono leading-relaxed tracking-wide grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-12">'
+                    .'<div class="space-y-1 min-w-0">'.$htmlCol1.'</div>'
+                    .'<div class="space-y-1 min-w-0 md:border-l md:border-dashed md:border-zinc-200 dark:md:border-zinc-800 md:pl-8 lg:md:pl-12">'.$htmlCol2.'</div>'
+                    .'</div>';
+            }
+        }
+
+        $html = self::renderBloqueLineas($lineas, $semitonos);
+
+        return '<div style="'.$style.'" class="font-mono leading-relaxed tracking-wide space-y-1">'.$html.'</div>';
+    }
+
+    /**
+     * @param  array<int, string>  $lineas
+     */
+    private static function renderBloqueLineas(array $lineas, int $semitonos = 0): string
+    {
+        $html = '';
+
+        foreach ($lineas as $lineaOriginal) {
+            $linea = rtrim($lineaOriginal);
+
+            if (empty(trim($linea))) {
+                $html .= '<div class="h-3"></div>';
+
+                continue;
+            }
+
+            if (self::isSectionHeader($linea)) {
+                if (preg_match('/^\s*(\[[^\]]+\])\s*(.*)$/', $linea, $m)) {
+                    $header = htmlspecialchars($m[1]);
+                    $resto = trim($m[2]);
+                } else {
+                    $header = '['.htmlspecialchars(rtrim(trim($linea), ':')).']';
+                    $resto = '';
+                }
+
+                $html .= '<div class="pt-3 first:pt-0 pb-1 break-inside-avoid">';
+                $html .= '<span class="font-bold text-zinc-500 dark:text-zinc-400 text-xs sm:text-sm tracking-wider uppercase">'.$header.'</span>';
+
+                if ($resto !== '') {
+                    $html .= ' ';
+                    $tokens = preg_split('/(\s+)/', $resto, -1, PREG_SPLIT_DELIM_CAPTURE);
+                    foreach ($tokens as $token) {
+                        if (trim($token) === '') {
+                            $html .= $token;
+                        } else {
+                            $acorde = htmlspecialchars($token);
+                            if ($semitonos !== 0 && self::isAcordeToken($acorde)) {
+                                $acorde = self::transponerAcorde($acorde, $semitonos);
+                            }
+                            $html .= '<span class="font-bold text-[#1ed760]">'.$acorde.'</span>';
+                        }
+                    }
+                }
+
+                $html .= '</div>';
+
+                continue;
+            }
+
+            if (self::isLineaDeAcordes($linea)) {
+                $html .= '<div class="font-bold text-[#1ed760] whitespace-pre leading-none pt-2 pb-0.5 break-inside-avoid">';
+
+                $tokens = preg_split('/(\s+)/', $linea, -1, PREG_SPLIT_DELIM_CAPTURE);
+                foreach ($tokens as $token) {
+                    if (trim($token) === '') {
+                        $html .= $token;
+                    } else {
+                        $acorde = htmlspecialchars($token);
+                        if ($semitonos !== 0 && self::isAcordeToken($acorde)) {
+                            $acorde = self::transponerAcorde($acorde, $semitonos);
+                        }
+                        $html .= '<span>'.$acorde.'</span>';
+                    }
+                }
+
+                $html .= '</div>';
+
+                continue;
+            }
+
+            if (str_contains($linea, '[')) {
+                $html .= '<div class="flex flex-wrap items-end gap-y-3 pt-1 pb-1 break-inside-avoid">';
+                $partes = preg_split('/(\[[^\]]+\])/', $linea, -1, PREG_SPLIT_DELIM_CAPTURE);
+                $acordeActual = '';
+
+                foreach ($partes as $parte) {
+                    if (preg_match('/\[([^\]]+)\]/', $parte, $coincidencias)) {
+                        $acordeActual = htmlspecialchars($coincidencias[1]);
+                        if ($semitonos !== 0) {
+                            $acordeActual = self::transponerAcorde($acordeActual, $semitonos);
+                        }
+                    } else {
+                        $textoSegmento = htmlspecialchars($parte);
+                        $html .= '<div class="inline-flex flex-col justify-end text-left pr-1.5">';
+                        $html .= '<span class="font-bold text-[#1ed760] text-[0.9em] h-4 leading-none font-mono">'.$acordeActual.'</span>';
+                        $html .= '<span class="text-zinc-900 dark:text-zinc-100 leading-tight">'.($textoSegmento !== '' ? $textoSegmento : '&nbsp;').'</span>';
+                        $html .= '</div>';
+                        $acordeActual = '';
+                    }
+                }
+                $html .= '</div>';
+
+                continue;
+            }
+
+            $html .= '<div class="text-zinc-900 dark:text-zinc-100 whitespace-pre leading-relaxed py-0.5 break-inside-avoid">'.htmlspecialchars($linea).'</div>';
+        }
+
+        return $html;
+    }
 }

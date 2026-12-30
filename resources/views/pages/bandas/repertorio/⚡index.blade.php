@@ -232,7 +232,10 @@ new #[Layout('components.layouts.app.sidebar')] #[Title('Repertorio de Banda')] 
             <flux:text variant="subtle">{{ __('Gestiona las canciones públicas y privadas pertenecientes al repertorio de esta banda.') }}</flux:text>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+            <flux:button variant="outline" icon="sparkles" :href="route('repertorio.importar-ia', ['banda' => $this->banda->slug])" wire:navigate>
+                {{ __('Importar con IA') }}
+            </flux:button>
             <flux:button variant="outline" icon="arrow-down-tray" wire:click="openImportModal">
                 {{ __('Importar Canción Pública') }}
             </flux:button>
